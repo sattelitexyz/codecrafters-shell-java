@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.io.File;
 
 public class Main {
-    // Track current directory ourselves
     static String currentDir = System.getProperty("user.dir");
 
     public static void main(String[] args) throws Exception {
@@ -21,11 +20,14 @@ public class Main {
                 break;
             }
 
-            String input = scanner.nextLine().trim();
-            if (input.isEmpty()) continue;
+            String input = scanner.nextLine();
+            if (input.trim().isEmpty()) continue;
 
-            String[] parts = input.split("\\s+");
-            String cmd = parts[0];
+            // Use proper parser instead of split
+            List<String> parts = parseInput(input);
+            if (parts.isEmpty()) continue;
+
+            String cmd = parts.get(0);
 
             // EXIT
             if (cmd.equals("exit")) {
@@ -33,19 +35,16 @@ public class Main {
 
                 // ECHO
             } else if (cmd.equals("echo")) {
-                if (parts.length > 1) {
-                    System.out.println(input.substring(5).trim());
-                } else {
-                    System.out.println();
-                }
+                List<String> echoArgs = parts.subList(1, parts.size());
+                System.out.println(String.join(" ", echoArgs));
 
                 // TYPE
             } else if (cmd.equals("type")) {
-                if (parts.length < 2) {
+                if (parts.size() < 2) {
                     System.out.println("type: missing argument");
                     continue;
                 }
-                String typeCmd = parts[1];
+                String typeCmd = parts.get(1);
                 if (builtins.contains(typeCmd)) {
                     System.out.println(typeCmd + " is a shell builtin");
                 } else {
@@ -63,15 +62,14 @@ public class Main {
 
                 // CD
             } else if (cmd.equals("cd")) {
-                if (parts.length < 2) {
-                    continue;
-                }
+                if (parts.size() < 2) continue;
 
-                String path = parts[1];
+                String path = parts.get(1);
 
                 // Handle ~ (home directory)
                 if (path.equals("~")) {
                     path = System.getenv("HOME");
+                    if (path == null) path = System.getProperty("user.home");
                 }
 
                 File dir = new File(path);
@@ -81,10 +79,12 @@ public class Main {
                     dir = new File(currentDir, path);
                 }
 
+                dir = dir.getCanonicalFile();
+
                 if (dir.exists() && dir.isDirectory()) {
                     currentDir = dir.getCanonicalPath();
                 } else {
-                    System.out.println("cd: " + parts[1] + ": No such file or directory");
+                    System.out.println("cd: " + parts.get(1) + ": No such file or directory");
                 }
 
                 // EXTERNAL COMMANDS
@@ -93,12 +93,12 @@ public class Main {
                 if (foundPath != null) {
                     List<String> command = new ArrayList<>();
                     command.add(cmd);
-                    for (int i = 1; i < parts.length; i++) {
-                        command.add(parts[i]);
+                    for (int i = 1; i < parts.size(); i++) {
+                        command.add(parts.get(i));
                     }
                     ProcessBuilder pb = new ProcessBuilder(command);
                     pb.inheritIO();
-                    pb.directory(new File(currentDir)); // run in current dir
+                    pb.directory(new File(currentDir));
                     String exeDir = new File(foundPath).getParent();
                     String currentPath = System.getenv("PATH");
                     pb.environment().put("PATH", exeDir + File.pathSeparator + currentPath);
@@ -111,7 +111,48 @@ public class Main {
         }
     }
 
-    // Helper: find command full path in PATH
+    // ── PARSER ──────────────────────────────────────────────────────
+    static List<String> parseInput(String input) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        int i = 0;
+
+        while (i < input.length()) {
+            char c = input.charAt(i);
+
+            if (c == '\'') {
+                // Single quote — read until closing single quote
+                i++; // skip opening quote
+                while (i < input.length() && input.charAt(i) != '\'') {
+                    current.append(input.charAt(i));
+                    i++;
+                }
+                i++; // skip closing quote
+
+            } else if (c == ' ' || c == '\t') {
+                // Whitespace — end of token
+                if (current.length() > 0) {
+                    tokens.add(current.toString());
+                    current = new StringBuilder();
+                }
+                i++;
+
+            } else {
+                // Normal character
+                current.append(c);
+                i++;
+            }
+        }
+
+        // Add last token if any
+        if (current.length() > 0) {
+            tokens.add(current.toString());
+        }
+
+        return tokens;
+    }
+
+    // ── PATH FINDER ─────────────────────────────────────────────────
     static String findInPath(String cmd) {
         String pathEnv = System.getenv("PATH");
         if (pathEnv == null) return null;
