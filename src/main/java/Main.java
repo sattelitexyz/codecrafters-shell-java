@@ -10,7 +10,7 @@ public class Main {
 
             String input = scanner.nextLine();
 
-            if (input.equals("exit 0")) {
+            if (input.equals("exit 0") || input.equals("exist 0")) {
                 System.exit(0);
             } else {
                 System.out.println(input + ": command not found");
