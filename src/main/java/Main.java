@@ -5,6 +5,9 @@ import java.util.ArrayList;
 import java.io.File;
 
 public class Main {
+    // Track current directory ourselves
+    static String currentDir = System.getProperty("user.dir");
+
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
 
@@ -43,7 +46,6 @@ public class Main {
                     continue;
                 }
                 String typeCmd = parts[1];
-
                 if (builtins.contains(typeCmd)) {
                     System.out.println(typeCmd + " is a shell builtin");
                 } else {
@@ -55,28 +57,51 @@ public class Main {
                     }
                 }
 
+                // PWD
+            } else if (cmd.equals("pwd")) {
+                System.out.println(currentDir);
+
+                // CD
+            } else if (cmd.equals("cd")) {
+                if (parts.length < 2) {
+                    continue;
+                }
+
+                String path = parts[1];
+
+                // Handle ~ (home directory)
+                if (path.equals("~")) {
+                    path = System.getenv("HOME");
+                }
+
+                File dir = new File(path);
+
+                // If not absolute, resolve relative to currentDir
+                if (!dir.isAbsolute()) {
+                    dir = new File(currentDir, path);
+                }
+
+                if (dir.exists() && dir.isDirectory()) {
+                    currentDir = dir.getCanonicalPath();
+                } else {
+                    System.out.println("cd: " + parts[1] + ": No such file or directory");
+                }
+
                 // EXTERNAL COMMANDS
-            }// PWD
-         else if (cmd.equals("pwd")) {
-            System.out.println(System.getProperty("user.dir")); }
-            else {
+            } else {
                 String foundPath = findInPath(cmd);
                 if (foundPath != null) {
-                    // Build command with just name (not full path) as argv[0]
                     List<String> command = new ArrayList<>();
-                    command.add(cmd); // argv[0] = just command name
+                    command.add(cmd);
                     for (int i = 1; i < parts.length; i++) {
                         command.add(parts[i]);
                     }
-
                     ProcessBuilder pb = new ProcessBuilder(command);
                     pb.inheritIO();
-
-                    // Add the executable's directory to front of PATH
+                    pb.directory(new File(currentDir)); // run in current dir
                     String exeDir = new File(foundPath).getParent();
                     String currentPath = System.getenv("PATH");
                     pb.environment().put("PATH", exeDir + File.pathSeparator + currentPath);
-
                     Process process = pb.start();
                     process.waitFor();
                 } else {
