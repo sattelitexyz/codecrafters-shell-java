@@ -5,6 +5,11 @@ public class Main {
     static String currentDir = System.getProperty("user.dir");
     static final List<String> BUILTINS = List.of("echo", "exit", "type", "pwd", "cd", "jobs");
 
+    // ── Job tracking ─────────────────────────────────────────────────
+    static List<Process> jobProcesses = new ArrayList<>();
+    static List<String> jobCommands = new ArrayList<>();
+    static int nextJobNumber = 1;
+
     public static void main(String[] args) throws Exception {
 
         Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd", "jobs");
@@ -20,6 +25,13 @@ public class Main {
 
             List<String> parts = parseInput(input);
             if (parts.isEmpty()) continue;
+
+            // ── Check for background job (&) ────────────────────────
+            boolean isBackground = false;
+            if (!parts.isEmpty() && parts.get(parts.size() - 1).equals("&")) {
+                isBackground = true;
+                parts = new ArrayList<>(parts.subList(0, parts.size() - 1));
+            }
 
             // ── Detect redirection ──────────────────────────────────
             String stdoutFile = null;
@@ -121,7 +133,7 @@ public class Main {
 
                     // JOBS
                 } else if (cmd.equals("jobs")) {
-                    // empty for now - no background jobs yet
+                    // will implement in next stage
 
                     // EXTERNAL COMMANDS
                 } else {
@@ -157,8 +169,20 @@ public class Main {
                             pb.redirectError(ProcessBuilder.Redirect.INHERIT);
                         }
 
-                        Process process = pb.start();
-                        process.waitFor();
+                        if (isBackground) {
+                            // Start without waiting
+                            Process process = pb.start();
+                            int jobNum = nextJobNumber++;
+                            jobProcesses.add(process);
+                            jobCommands.add(String.join(" ", cmdParts));
+                            // Print job number and PID
+                            System.out.println("[" + jobNum + "] " + process.pid());
+                        } else {
+                            // Foreground — wait for it
+                            Process process = pb.start();
+                            process.waitFor();
+                        }
+
                     } else {
                         System.err.println(cmd + ": command not found");
                     }
@@ -189,7 +213,7 @@ public class Main {
                     System.out.print("\r\n");
                     System.out.flush();
                     return line.toString();
-                } else if (c == 9) { // TAB
+                } else if (c == 9) {
                     String completed = tryComplete(line.toString());
                     if (completed != null) {
                         int len = line.length();
@@ -200,7 +224,7 @@ public class Main {
                         System.out.flush();
                         line = new StringBuilder(completed);
                     }
-                } else if (c == 127 || c == 8) { // Backspace
+                } else if (c == 127 || c == 8) {
                     if (line.length() > 0) {
                         line.deleteCharAt(line.length() - 1);
                         System.out.print("\b \b");
