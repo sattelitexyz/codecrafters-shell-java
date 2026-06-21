@@ -13,7 +13,7 @@ public class Main {
             }
             String input = scanner.nextLine();
 
-            if (input.equals("exit 0") || input.equals("exist 0")) {
+            if (input.equals("exit") || input.equals("exist 0")) {
                break;
             } else {
                 System.out.println(input + ": command not found");
