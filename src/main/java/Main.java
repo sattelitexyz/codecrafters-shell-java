@@ -212,12 +212,12 @@ public class Main {
     // either an external command (run via ProcessBuilder, same as before)
     // or a shell builtin (echo/type/pwd/cd/jobs/exit), which Java cannot
     // fork/exec — there's no child process to redirect, so builtins run
-    // in-process on their own thread with System.in/System.out swapped to
-    // the piped stream endpoints that connect them to their neighbors.
+    // in-process on their own thread with their stdin/stdout wired directly
+    // to the piped stream endpoints that connect them to their neighbors.
     //
     // Adjacent segments are connected as follows:
     //   external -> external : OS pipe, via ProcessBuilder.startPipeline
-    //   external -> builtin  : builtin's System.in reads from the external
+    //   external -> builtin  : builtin's input reads from the external
     //                          process's stdout (process.getInputStream())
     //   builtin  -> external : external process's stdin is fed from a
     //                          PipedOutputStream the builtin writes to
@@ -412,24 +412,29 @@ public class Main {
         }
     }
 
-    // Runs a single builtin command as one stage of a pipeline, with its
-    // stdin/stdout temporarily swapped to the given streams for the duration
-    // of the call. Builtins that don't read stdin (echo, pwd, cd, type) just
-    // ignore `stdin`. `exit` inside a pipeline only ends that thread/stage,
-    // not the whole shell (matching the stage's scope — exit-in-pipeline
-    // edge cases aren't part of this stage's spec).
+    // Runs a single builtin command as one stage of a pipeline. Writes
+    // directly to the given `stdout` stream (wrapped in a PrintStream) and
+    // reads from `stdin` where relevant, WITHOUT touching the JVM-global
+    // System.out/System.in. Swapping those globals is not safe here: builtin
+    // stages run concurrently on their own threads, and one thread's swap
+    // can clobber another's mid-flight, causing a pipe to never get closed
+    // (an earlier version of this method hung on `echo x | wc` for exactly
+    // this reason — System.out got reassigned out from under the echo
+    // thread before its finally-block close ran). Errors still go to the
+    // shell's real System.err — builtins don't redirect stderr through a
+    // pipeline in this stage's spec, only stdout does.
+    //
+    // Builtins that don't read stdin (echo, pwd, cd, type) just ignore it.
+    // `exit` inside a pipeline only ends that thread/stage, not the whole
+    // shell (matching the stage's scope — exit-in-pipeline edge cases
+    // aren't part of this stage's spec).
     static void runBuiltinSegment(List<String> cmdParts, InputStream stdin, OutputStream stdout) {
-        PrintStream originalOut = System.out;
-        InputStream originalIn = System.in;
-        PrintStream ps = new PrintStream(stdout, true);
+        PrintStream out = new PrintStream(stdout, true);
         try {
-            System.setOut(ps);
-            if (stdin != null) System.setIn(stdin);
-
             String cmd = cmdParts.get(0);
             if (cmd.equals("echo")) {
                 List<String> echoArgs = cmdParts.subList(1, cmdParts.size());
-                System.out.println(String.join(" ", echoArgs));
+                out.println(String.join(" ", echoArgs));
 
             } else if (cmd.equals("type")) {
                 if (cmdParts.size() < 2) {
@@ -437,11 +442,11 @@ public class Main {
                 } else {
                     String typeCmd = cmdParts.get(1);
                     if (BUILTINS.contains(typeCmd)) {
-                        System.out.println(typeCmd + " is a shell builtin");
+                        out.println(typeCmd + " is a shell builtin");
                     } else {
                         String foundPath = findInPath(typeCmd);
                         if (foundPath != null) {
-                            System.out.println(typeCmd + " is " + foundPath);
+                            out.println(typeCmd + " is " + foundPath);
                         } else {
                             System.err.println(typeCmd + ": not found");
                         }
@@ -449,7 +454,7 @@ public class Main {
                 }
 
             } else if (cmd.equals("pwd")) {
-                System.out.println(currentDir);
+                out.println(currentDir);
 
             } else if (cmd.equals("cd")) {
                 if (cmdParts.size() >= 2) {
@@ -480,13 +485,10 @@ public class Main {
                 return;
             }
         } finally {
-            System.out.flush();
-            ps.flush();
-            System.setOut(originalOut);
-            System.setIn(originalIn);
+            out.flush();
             // Close stdout side if it's a piped stream feeding the next stage,
             // so that stage sees EOF. Don't close the real terminal System.out.
-            if (stdout != null && stdout != originalOut) {
+            if (stdout != null && stdout != System.out) {
                 try { stdout.close(); } catch (IOException ignored) {}
             }
         }
