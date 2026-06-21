@@ -209,24 +209,27 @@ public class Main {
 
     // ── PIPELINES ──────────────────────────────────────────────────────
     // Splits tokens on bare "|" into per-command segments. Each segment is
-    // either an external command (run via ProcessBuilder, same as before)
-    // or a shell builtin (echo/type/pwd/cd/jobs/exit), which Java cannot
-    // fork/exec — there's no child process to redirect, so builtins run
-    // in-process on their own thread with their stdin/stdout wired directly
-    // to the piped stream endpoints that connect them to their neighbors.
+    // either an external command (run via ProcessBuilder) or a shell
+    // builtin (echo/type/pwd/cd/jobs/exit), which Java cannot fork/exec —
+    // there's no child process to redirect, so builtins run in-process.
     //
-    // Adjacent segments are connected as follows:
-    //   external -> external : OS pipe, via ProcessBuilder.startPipeline
-    //   external -> builtin  : builtin's input reads from the external
-    //                          process's stdout (process.getInputStream())
-    //   builtin  -> external : external process's stdin is fed from a
-    //                          PipedOutputStream the builtin writes to
-    //   builtin  -> builtin  : connected via a PipedInputStream/PipedOutputStream pair
+    // Design: rather than wiring builtins into the pipeline with live
+    // PipedInputStream/PipedOutputStream pairs (which deadlock easily —
+    // a PipedOutputStream.write() blocks until something is actively
+    // reading the connected PipedInputStream, and getting that ordering
+    // right across threads/Process boundaries is fragile), each stage's
+    // *complete* output is first materialized as an in-memory byte array,
+    // then handed to the next stage as its input. This sacrifices true
+    // streaming concurrency between stages but is correct and simple,
+    // which matters more here since this stage's tests only require
+    // finite output (builtins never produce unbounded output).
     //
-    // The very first segment's stdin and the very last segment's stdout
-    // are inherited from the shell's terminal (for external commands) or
-    // left as the shell's real System.in/System.out (for builtins).
-    // Foreground only — waits for every stage to finish before returning.
+    // Consecutive external commands ARE still chained as a true OS-level
+    // pipeline via ProcessBuilder.startPipeline, so streaming commands
+    // like `tail -f | head` (no builtins involved, from the prior stage)
+    // keep working exactly as before.
+    //
+    // Foreground only — runs every stage to completion before returning.
     static void runPipeline(List<String> tokens) {
         List<List<String>> segments = new ArrayList<>();
         List<String> current = new ArrayList<>();
@@ -253,7 +256,6 @@ public class Main {
             isBuiltinSeg[i] = BUILTINS.contains(segments.get(i).get(0));
         }
 
-        // Validate external commands resolve via PATH up front.
         for (int i = 0; i < n; i++) {
             if (!isBuiltinSeg[i]) {
                 String cmd = segments.get(i).get(0);
@@ -264,170 +266,118 @@ public class Main {
             }
         }
 
-        // in[i]/out[i] are the streams stage i should read stdin from / write stdout to.
-        InputStream[] in = new InputStream[n];
-        OutputStream[] out = new OutputStream[n];
-        List<Process> externalProcesses = new ArrayList<>();
-        // Streams we own and must close ourselves once each stage finishes
-        // (process-owned streams are closed by Process.destroy/waitFor machinery instead).
-        List<Closeable> ownedToClose = new ArrayList<>();
+        // carryIn holds the fully-materialized stdout bytes from the previous
+        // stage, to be fed as stdin to the next stage. null means "use the
+        // real terminal" (only valid at the very first stage).
+        byte[] carryIn = null;
 
-        try {
-            // Build connections between consecutive stages first.
-            for (int i = 0; i < n - 1; i++) {
-                boolean leftBuiltin = isBuiltinSeg[i];
-                boolean rightBuiltin = isBuiltinSeg[i + 1];
+        int i = 0;
+        while (i < n) {
+            boolean isFirst = (i == 0);
 
-                if (!leftBuiltin && !rightBuiltin) {
-                    // external -> external: handled later via startPipeline-style chaining.
-                } else {
-                    PipedOutputStream pos = new PipedOutputStream();
-                    PipedInputStream pis = new PipedInputStream(pos);
-                    out[i] = pos;
-                    in[i + 1] = pis;
-                    ownedToClose.add(pos);
-                    ownedToClose.add(pis);
+            if (isBuiltinSeg[i]) {
+                // Run the single builtin stage, capturing its stdout into memory.
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                InputStream stdinForBuiltin = isFirst ? null : new ByteArrayInputStream(carryIn);
+                runBuiltinSegment(segments.get(i), stdinForBuiltin, buf);
+                carryIn = buf.toByteArray();
+                i++;
+
+            } else {
+                // Collect the run of consecutive external segments starting at i,
+                // so they can still be chained as a true OS pipe (e.g. tail -f | head).
+                int start = i;
+                int end = i;
+                while (end + 1 < n && !isBuiltinSeg[end + 1]) end++;
+                boolean runIsLastStage = (end == n - 1);
+
+                List<ProcessBuilder> builders = new ArrayList<>();
+                for (int k = start; k <= end; k++) {
+                    List<String> seg = segments.get(k);
+                    String foundPath = findInPath(seg.get(0));
+                    ProcessBuilder pb = new ProcessBuilder(seg);
+                    pb.directory(new File(currentDir));
+                    String exeDir = new File(foundPath).getParent();
+                    pb.environment().put("PATH", exeDir + File.pathSeparator + System.getenv("PATH"));
+                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    builders.add(pb);
                 }
-            }
 
-            // First and last stage's external terminal connections.
-            if (isBuiltinSeg[0]) {
-                in[0] = System.in;
-            }
-            if (isBuiltinSeg[n - 1]) {
-                out[n - 1] = System.out;
-            }
+                // Input side: real terminal only if this run is the pipeline's
+                // first stage AND nothing upstream produced bytes for it.
+                boolean inheritStdin = isFirst;
+                if (inheritStdin) {
+                    builders.get(0).redirectInput(ProcessBuilder.Redirect.INHERIT);
+                }
+                // Output side: real terminal only if this run is the pipeline's
+                // last stage (nothing downstream needs to consume its bytes).
+                if (runIsLastStage) {
+                    builders.get(builders.size() - 1).redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                }
 
-            // Now start every stage. For runs of consecutive external commands we
-            // still want true OS-level piping (for streaming correctness, e.g. tail -f),
-            // so group consecutive external segments and start them together.
-            List<Thread> builtinThreads = new ArrayList<>();
-            int i = 0;
-            while (i < n) {
-                if (isBuiltinSeg[i]) {
-                    final int idx = i;
-                    final InputStream stdinForBuiltin = in[idx];
-                    final OutputStream stdoutForBuiltin = out[idx];
-                    Thread t = new Thread(() -> runBuiltinSegment(segments.get(idx), stdinForBuiltin, stdoutForBuiltin));
-                    builtinThreads.add(t);
-                    t.start();
-                    i++;
-                } else {
-                    // Collect the run of consecutive external segments starting at i.
-                    int start = i;
-                    int end = i;
-                    while (end + 1 < n && !isBuiltinSeg[end + 1]) end++;
+                try {
+                    List<Process> started = (builders.size() == 1)
+                            ? List.of(builders.get(0).start())
+                            : ProcessBuilder.startPipeline(builders);
 
-                    List<ProcessBuilder> builders = new ArrayList<>();
-                    for (int k = start; k <= end; k++) {
-                        List<String> seg = segments.get(k);
-                        String foundPath = findInPath(seg.get(0));
-                        ProcessBuilder pb = new ProcessBuilder(seg);
-                        pb.directory(new File(currentDir));
-                        String exeDir = new File(foundPath).getParent();
-                        pb.environment().put("PATH", exeDir + File.pathSeparator + System.getenv("PATH"));
-                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                        builders.add(pb);
+                    Process firstP = started.get(0);
+                    Process lastP = started.get(started.size() - 1);
+
+                    // Feed carryIn (from a prior builtin) into the first process's
+                    // stdin, on a separate thread so a full/blocking write can't
+                    // deadlock against us also needing to read its stdout below.
+                    Thread feeder = null;
+                    if (!inheritStdin) {
+                        final byte[] toSend = carryIn;
+                        feeder = new Thread(() -> {
+                            try (OutputStream os = firstP.getOutputStream()) {
+                                if (toSend != null) os.write(toSend);
+                            } catch (IOException ignored) {}
+                        });
+                        feeder.start();
                     }
 
-                    // Wire the run's external boundary input/output.
-                    if (in[start] == System.in) {
-                        builders.get(0).redirectInput(ProcessBuilder.Redirect.INHERIT);
-                    }
-                    if (out[end] == System.out) {
-                        builders.get(builders.size() - 1).redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                    }
-
-                    List<Process> started;
-                    if (builders.size() == 1) {
-                        Process p = builders.get(0).start();
-                        started = List.of(p);
+                    if (runIsLastStage) {
+                        lastP.waitFor();
+                        if (feeder != null) feeder.join();
+                        for (Process p : started) p.waitFor();
+                        carryIn = null;
                     } else {
-                        started = ProcessBuilder.startPipeline(builders);
+                        // Capture this run's combined stdout fully into memory
+                        // for the next (builtin) stage to consume.
+                        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+                        try (InputStream is = lastP.getInputStream()) {
+                            is.transferTo(captured);
+                        }
+                        if (feeder != null) feeder.join();
+                        for (Process p : started) p.waitFor();
+                        carryIn = captured.toByteArray();
                     }
-                    externalProcesses.addAll(started);
-
-                    // If the run's input side connects to a builtin on the left,
-                    // pump bytes from in[start] (a PipedInputStream) into the first
-                    // process's stdin on a background thread.
-                    if (in[start] != null && in[start] != System.in) {
-                        Process first = started.get(0);
-                        InputStream src = in[start];
-                        OutputStream dst = first.getOutputStream();
-                        Thread pump = new Thread(() -> pumpAndClose(src, dst));
-                        builtinThreads.add(pump);
-                        pump.start();
-                    }
-                    // If the run's output side connects to a builtin on the right,
-                    // pump bytes from the last process's stdout into out[end]
-                    // (a PipedOutputStream) on a background thread.
-                    if (out[end] != null && out[end] != System.out) {
-                        Process lastP = started.get(started.size() - 1);
-                        InputStream src = lastP.getInputStream();
-                        OutputStream dst = out[end];
-                        Thread pump = new Thread(() -> pumpAndClose(src, dst));
-                        builtinThreads.add(pump);
-                        pump.start();
-                    }
-
-                    i = end + 1;
+                } catch (IOException e) {
+                    System.err.println("pipeline: " + e.getMessage());
+                    return;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
                 }
-            }
 
-            // Wait for everything to finish.
-            for (Process p : externalProcesses) {
-                p.waitFor();
+                i = end + 1;
             }
-            for (Thread t : builtinThreads) {
-                t.join();
-            }
-
-        } catch (IOException e) {
-            System.err.println("pipeline: " + e.getMessage());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } finally {
-            for (Closeable c : ownedToClose) {
-                try { c.close(); } catch (IOException ignored) {}
-            }
-        }
-    }
-
-    // Copies all bytes from src to dst, then closes dst (so the downstream
-    // reader sees EOF) — used to bridge a builtin's piped stream to/from an
-    // external process's stdin/stdout, since Process streams and Piped*
-    // streams can't be wired together directly.
-    static void pumpAndClose(InputStream src, OutputStream dst) {
-        try {
-            byte[] buf = new byte[8192];
-            int r;
-            while ((r = src.read(buf)) != -1) {
-                dst.write(buf, 0, r);
-                dst.flush();
-            }
-        } catch (IOException ignored) {
-        } finally {
-            try { dst.close(); } catch (IOException ignored) {}
-            try { src.close(); } catch (IOException ignored) {}
         }
     }
 
     // Runs a single builtin command as one stage of a pipeline. Writes
     // directly to the given `stdout` stream (wrapped in a PrintStream) and
     // reads from `stdin` where relevant, WITHOUT touching the JVM-global
-    // System.out/System.in. Swapping those globals is not safe here: builtin
-    // stages run concurrently on their own threads, and one thread's swap
-    // can clobber another's mid-flight, causing a pipe to never get closed
-    // (an earlier version of this method hung on `echo x | wc` for exactly
-    // this reason — System.out got reassigned out from under the echo
-    // thread before its finally-block close ran). Errors still go to the
-    // shell's real System.err — builtins don't redirect stderr through a
-    // pipeline in this stage's spec, only stdout does.
+    // System.out/System.in (that caused an earlier hang: globals got
+    // clobbered across concurrent threads). Errors still go to the shell's
+    // real System.err — builtins don't redirect stderr through a pipeline
+    // in this stage's spec, only stdout does.
     //
     // Builtins that don't read stdin (echo, pwd, cd, type) just ignore it.
-    // `exit` inside a pipeline only ends that thread/stage, not the whole
-    // shell (matching the stage's scope — exit-in-pipeline edge cases
-    // aren't part of this stage's spec).
+    // `exit` inside a pipeline only ends that stage, not the whole shell
+    // (matching the stage's scope — exit-in-pipeline edge cases aren't
+    // part of this stage's spec).
     static void runBuiltinSegment(List<String> cmdParts, InputStream stdin, OutputStream stdout) {
         PrintStream out = new PrintStream(stdout, true);
         try {
@@ -486,8 +436,9 @@ public class Main {
             }
         } finally {
             out.flush();
-            // Close stdout side if it's a piped stream feeding the next stage,
-            // so that stage sees EOF. Don't close the real terminal System.out.
+            // stdout is normally a ByteArrayOutputStream (captured for the next
+            // stage) or the real terminal System.out; closing a ByteArrayOutputStream
+            // is a no-op, and we never close the real terminal stream.
             if (stdout != null && stdout != System.out) {
                 try { stdout.close(); } catch (IOException ignored) {}
             }
