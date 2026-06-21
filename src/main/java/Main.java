@@ -9,18 +9,23 @@ import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class Main {
     static String currentDir = System.getProperty("user.dir");
 
     public static void main(String[] args) throws Exception {
 
+        // Suppress JLine warnings
+        Logger.getLogger("org.jline").setLevel(Level.OFF);
+
         // ── Setup JLine Terminal ────────────────────────────────────
         Terminal terminal = TerminalBuilder.builder()
                 .system(true)
+                .dumb(true)
                 .build();
 
-        // Tab completer for builtins
         Completer completer = new StringsCompleter(
                 "echo", "exit", "type", "pwd", "cd"
         );
@@ -28,6 +33,7 @@ public class Main {
         LineReader reader = LineReaderBuilder.builder()
                 .terminal(terminal)
                 .completer(completer)
+                .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
                 .build();
 
         Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd");
