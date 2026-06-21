@@ -16,7 +16,8 @@ public class Main {
         BufferedReader stdinReader = new BufferedReader(new InputStreamReader(System.in));
 
         while (true) {
-            reapJobs();
+            // Automatic reap before prompt: only show Done lines, don't list Running jobs
+            processJobs(false);
 
             System.out.print("$ ");
             System.out.flush();
@@ -134,30 +135,9 @@ public class Main {
                     }
 
                 } else if (cmd.equals("jobs")) {
-                    reapJobs();
-
-                    int maxJobNum = -1, secondMaxJobNum = -1;
-                    for (int jn : jobNumbers) {
-                        if (jn > maxJobNum) {
-                            secondMaxJobNum = maxJobNum;
-                            maxJobNum = jn;
-                        } else if (jn > secondMaxJobNum) {
-                            secondMaxJobNum = jn;
-                        }
-                    }
-
-                    for (int i = 0; i < jobProcesses.size(); i++) {
-                        int jobNum = jobNumbers.get(i);
-                        String jobCmd = jobCommands.get(i);
-
-                        String marker;
-                        if (jobNum == maxJobNum) marker = "+";
-                        else if (jobNum == secondMaxJobNum) marker = "-";
-                        else marker = " ";
-
-                        String paddedStatus = String.format("%-24s", "Running");
-                        System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd + " &");
-                    }
+                    // Single ordered pass: print every job (Done or Running) in list order,
+                    // remove the Done ones afterward.
+                    processJobs(true);
 
                 } else {
                     String foundPath = findInPath(cmd);
@@ -220,7 +200,18 @@ public class Main {
         }
     }
 
-    static void reapJobs() {
+    // ── UNIFIED JOB LISTING / REAPING ─────────────────────────────────
+    // Walks the job table in list order (which is job-number order, since
+    // jobs are only ever appended). For each job:
+    //   - if it has exited: print it as "Done" (no trailing &), queue for removal
+    //   - if it's still running: print it as "Running" ONLY when printRunning is true
+    // Markers (+/-) are computed fresh from the full job table before printing,
+    // so they reflect the state *before* this call's removals.
+    // After the loop, all Done jobs are removed from the table.
+    //
+    // printRunning = true  -> used by the `jobs` builtin (full listing)
+    // printRunning = false -> used by the automatic pre-prompt reap (Done-only)
+    static void processJobs(boolean printRunning) {
         if (jobProcesses.isEmpty()) return;
 
         int maxJobNum = -1, secondMaxJobNum = -1;
@@ -237,18 +228,21 @@ public class Main {
 
         for (int i = 0; i < jobProcesses.size(); i++) {
             Process p = jobProcesses.get(i);
+            int jobNum = jobNumbers.get(i);
+            String jobCmd = jobCommands.get(i);
+
+            String marker;
+            if (jobNum == maxJobNum) marker = "+";
+            else if (jobNum == secondMaxJobNum) marker = "-";
+            else marker = " ";
+
             if (!p.isAlive()) {
-                int jobNum = jobNumbers.get(i);
-                String jobCmd = jobCommands.get(i);
-
-                String marker;
-                if (jobNum == maxJobNum) marker = "+";
-                else if (jobNum == secondMaxJobNum) marker = "-";
-                else marker = " ";
-
                 String paddedStatus = String.format("%-24s", "Done");
                 System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd);
                 indicesToRemove.add(i);
+            } else if (printRunning) {
+                String paddedStatus = String.format("%-24s", "Running");
+                System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd + " &");
             }
         }
 
