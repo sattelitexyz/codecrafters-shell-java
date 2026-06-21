@@ -8,6 +8,7 @@ public class Main {
     // ── Job tracking ─────────────────────────────────────────────────
     static List<Process> jobProcesses = new ArrayList<>();
     static List<String> jobCommands = new ArrayList<>();
+    static List<Integer> jobNumbers = new ArrayList<>();
     static int nextJobNumber = 1;
 
     public static void main(String[] args) throws Exception {
@@ -133,12 +134,27 @@ public class Main {
 
                     // JOBS
                 } else if (cmd.equals("jobs")) {
+                    int maxJobNum = -1, secondMaxJobNum = -1;
+                    for (int jn : jobNumbers) {
+                        if (jn > maxJobNum) {
+                            secondMaxJobNum = maxJobNum;
+                            maxJobNum = jn;
+                        } else if (jn > secondMaxJobNum) {
+                            secondMaxJobNum = jn;
+                        }
+                    }
+
                     for (int i = 0; i < jobProcesses.size(); i++) {
-                        Process p = jobProcesses.get(i);
+                        int jobNum = jobNumbers.get(i);
                         String jobCmd = jobCommands.get(i);
-                        String marker = "+";
+
+                        String marker;
+                        if (jobNum == maxJobNum) marker = "+";
+                        else if (jobNum == secondMaxJobNum) marker = "-";
+                        else marker = " ";
+
                         String paddedStatus = String.format("%-24s", "Running");
-                        System.out.println("[" + (i + 1) + "]" + marker + "  " + paddedStatus + jobCmd + " &");
+                        System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd + " &");
                     }
 
                     // EXTERNAL COMMANDS
@@ -180,6 +196,7 @@ public class Main {
                             int jobNum = nextJobNumber++;
                             jobProcesses.add(process);
                             jobCommands.add(String.join(" ", cmdParts));
+                            jobNumbers.add(jobNum);
                             System.out.println("[" + jobNum + "] " + process.pid());
                         } else {
                             Process process = pb.start();
