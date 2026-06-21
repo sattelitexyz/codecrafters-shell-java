@@ -19,17 +19,30 @@ public class Main {
             }
 
             String input = scanner.nextLine().trim();
-            String[] parts = input.split("\\s+"); // split by spaces
+            if (input.isEmpty()) continue;
+
+            String[] parts = input.split("\\s+");
             String cmd = parts[0];
 
-            if (input.equals("exit") || input.equals("exit 0")) {
+            // EXIT
+            if (cmd.equals("exit")) {
                 break;
 
+                // ECHO
             } else if (cmd.equals("echo")) {
-                System.out.println(input.substring(5));
+                if (parts.length > 1) {
+                    System.out.println(input.substring(5).trim());
+                } else {
+                    System.out.println();
+                }
 
+                // TYPE
             } else if (cmd.equals("type")) {
-                String typeCmd = parts.length > 1 ? parts[1] : "";
+                if (parts.length < 2) {
+                    System.out.println("type: missing argument");
+                    continue;
+                }
+                String typeCmd = parts[1];
 
                 if (builtins.contains(typeCmd)) {
                     System.out.println(typeCmd + " is a shell builtin");
@@ -42,17 +55,18 @@ public class Main {
                     }
                 }
 
+                // EXTERNAL COMMANDS
             } else {
-                // Try to run as external program
                 String foundPath = findInPath(cmd);
                 if (foundPath != null) {
                     List<String> command = new ArrayList<>();
-                    command.add(foundPath);
+                    command.add(foundPath); // full path for execution
                     for (int i = 1; i < parts.length; i++) {
                         command.add(parts[i]);
                     }
                     ProcessBuilder pb = new ProcessBuilder(command);
-                    pb.inheritIO(); // shows output directly in shell
+                    pb.inheritIO();
+                    pb.environment().put("_", cmd); // arg0 as command name
                     Process process = pb.start();
                     process.waitFor();
                 } else {
@@ -62,7 +76,7 @@ public class Main {
         }
     }
 
-    // Helper method to find command in PATH
+    // Helper: find command in PATH
     static String findInPath(String cmd) {
         String pathEnv = System.getenv("PATH");
         if (pathEnv == null) return null;
