@@ -118,10 +118,10 @@ public class Main {
             char c = input.charAt(i);
 
             if (c == '\\') {
-                // Backslash OUTSIDE quotes — escape next character
-                i++; // skip backslash
+                // Backslash OUTSIDE quotes — escape next character literally
+                i++;
                 if (i < input.length()) {
-                    current.append(input.charAt(i)); // add next char literally
+                    current.append(input.charAt(i));
                     i++;
                 }
 
@@ -135,11 +135,25 @@ public class Main {
                 i++; // skip closing quote
 
             } else if (c == '"') {
-                // Double quote — everything literal until closing "
+                // Double quote — handle \\ and \" specially, rest literal
                 i++; // skip opening quote
                 while (i < input.length() && input.charAt(i) != '"') {
-                    current.append(input.charAt(i));
-                    i++;
+                    char dc = input.charAt(i);
+                    if (dc == '\\' && i + 1 < input.length()) {
+                        char next = input.charAt(i + 1);
+                        if (next == '\\' || next == '"') {
+                            // \\ → \ and \" → "
+                            current.append(next);
+                            i += 2;
+                        } else {
+                            // backslash before other chars → keep backslash literally
+                            current.append(dc);
+                            i++;
+                        }
+                    } else {
+                        current.append(dc);
+                        i++;
+                    }
                 }
                 i++; // skip closing quote
 
