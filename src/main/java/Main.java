@@ -1,29 +1,46 @@
-import java.util.Scanner;
-import java.util.Set;
-import java.util.List;
-import java.util.ArrayList;
+import org.jline.reader.*;
+import org.jline.reader.impl.completer.StringsCompleter;
+import org.jline.terminal.Terminal;
+import org.jline.terminal.TerminalBuilder;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.PrintStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
 public class Main {
     static String currentDir = System.getProperty("user.dir");
 
     public static void main(String[] args) throws Exception {
-        Scanner scanner = new Scanner(System.in);
+
+        // ── Setup JLine Terminal ────────────────────────────────────
+        Terminal terminal = TerminalBuilder.builder()
+                .system(true)
+                .build();
+
+        // Tab completer for builtins
+        Completer completer = new StringsCompleter(
+                "echo", "exit", "type", "pwd", "cd"
+        );
+
+        LineReader reader = LineReaderBuilder.builder()
+                .terminal(terminal)
+                .completer(completer)
+                .build();
 
         Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd");
 
         while (true) {
-            System.out.print("$ ");
-            System.out.flush();
-
-            if (!scanner.hasNextLine()) {
+            String input;
+            try {
+                input = reader.readLine("$ ");
+            } catch (UserInterruptException | EndOfFileException e) {
                 break;
             }
 
-            String input = scanner.nextLine();
-            if (input.trim().isEmpty()) continue;
+            if (input == null || input.trim().isEmpty()) continue;
 
             List<String> parts = parseInput(input);
             if (parts.isEmpty()) continue;
@@ -43,7 +60,7 @@ public class Main {
                     i++;
                 } else if ((p.equals(">>") || p.equals("1>>")) && i + 1 < parts.size()) {
                     stdoutFile = parts.get(i + 1);
-                    appendStdout = true;  // ← append mode
+                    appendStdout = true;
                     i++;
                 } else if (p.equals("2>") && i + 1 < parts.size()) {
                     stderrFile = parts.get(i + 1);
@@ -51,7 +68,7 @@ public class Main {
                     i++;
                 } else if (p.equals("2>>") && i + 1 < parts.size()) {
                     stderrFile = parts.get(i + 1);
-                    appendStderr = true;  // ← append mode
+                    appendStderr = true;
                     i++;
                 } else {
                     cmdParts.add(p);
@@ -142,7 +159,6 @@ public class Main {
                         String exeDir = new File(foundPath).getParent();
                         pb.environment().put("PATH", exeDir + File.pathSeparator + System.getenv("PATH"));
 
-                        // stdout
                         if (stdoutFile != null) {
                             File f = new File(stdoutFile);
                             if (!f.isAbsolute()) f = new File(currentDir, stdoutFile);
@@ -153,7 +169,6 @@ public class Main {
                             pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         }
 
-                        // stderr
                         if (stderrFile != null) {
                             File f = new File(stderrFile);
                             if (!f.isAbsolute()) f = new File(currentDir, stderrFile);
