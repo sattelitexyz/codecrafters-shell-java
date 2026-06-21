@@ -247,7 +247,7 @@ public class Main {
             else marker = " ";
 
             if (!p.isAlive()) {
-                String paddedStatus = String.format("%-24s", "Done");
+                String paddedStatus = String.format("%-21s", "Done");
                 System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd);
                 indicesToRemove.add(i);
             } else if (printRunning) {
