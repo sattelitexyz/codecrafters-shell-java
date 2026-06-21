@@ -1,7 +1,6 @@
-import org.jline.reader.*;
-import org.jline.reader.impl.completer.StringsCompleter;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
+import org.jline.utils.InfoCmp;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -14,39 +13,30 @@ import java.util.logging.Logger;
 
 public class Main {
     static String currentDir = System.getProperty("user.dir");
+    static final List<String> BUILTINS = List.of("echo", "exit", "type", "pwd", "cd");
 
     public static void main(String[] args) throws Exception {
 
-        // Suppress JLine warnings
         Logger.getLogger("org.jline").setLevel(Level.OFF);
 
-        // ── Setup JLine Terminal ────────────────────────────────────
         Terminal terminal = TerminalBuilder.builder()
                 .system(true)
-                .dumb(true)
                 .build();
 
-        Completer completer = new StringsCompleter(
-                "echo", "exit", "type", "pwd", "cd"
-        );
-
-        LineReader reader = LineReaderBuilder.builder()
-                .terminal(terminal)
-                .completer(completer)
-                .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
-                .build();
+        terminal.enterRawMode();
 
         Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd");
 
         while (true) {
-            String input;
-            try {
-                input = reader.readLine("$ ");
-            } catch (UserInterruptException | EndOfFileException e) {
-                break;
-            }
+            // Print prompt
+            terminal.writer().print("$ ");
+            terminal.writer().flush();
 
-            if (input == null || input.trim().isEmpty()) continue;
+            // Read input manually char by char
+            String input = readLineWithTab(terminal);
+
+            if (input == null) break;
+            if (input.trim().isEmpty()) continue;
 
             List<String> parts = parseInput(input);
             if (parts.isEmpty()) continue;
@@ -100,16 +90,13 @@ public class Main {
             }
 
             try {
-                // EXIT
                 if (cmd.equals("exit")) {
                     break;
 
-                    // ECHO
                 } else if (cmd.equals("echo")) {
                     List<String> echoArgs = cmdParts.subList(1, cmdParts.size());
                     System.out.println(String.join(" ", echoArgs));
 
-                    // TYPE
                 } else if (cmd.equals("type")) {
                     if (cmdParts.size() < 2) {
                         System.err.println("type: missing argument");
@@ -127,11 +114,9 @@ public class Main {
                         }
                     }
 
-                    // PWD
                 } else if (cmd.equals("pwd")) {
                     System.out.println(currentDir);
 
-                    // CD
                 } else if (cmd.equals("cd")) {
                     if (cmdParts.size() >= 2) {
                         String path = cmdParts.get(1);
@@ -140,9 +125,7 @@ public class Main {
                             if (path == null) path = System.getProperty("user.home");
                         }
                         File dir = new File(path);
-                        if (!dir.isAbsolute()) {
-                            dir = new File(currentDir, path);
-                        }
+                        if (!dir.isAbsolute()) dir = new File(currentDir, path);
                         dir = dir.getCanonicalFile();
                         if (dir.exists() && dir.isDirectory()) {
                             currentDir = dir.getCanonicalPath();
@@ -151,7 +134,6 @@ public class Main {
                         }
                     }
 
-                    // EXTERNAL COMMANDS
                 } else {
                     String foundPath = findInPath(cmd);
                     if (foundPath != null) {
@@ -199,6 +181,89 @@ public class Main {
                 System.setErr(originalErr);
             }
         }
+
+        terminal.close();
+    }
+
+    // ── MANUAL LINE READER WITH TAB COMPLETION ───────────────────────
+    static String readLineWithTab(Terminal terminal) throws Exception {
+        StringBuilder line = new StringBuilder();
+
+        while (true) {
+            int c = terminal.reader().read();
+
+            if (c == -1) return null; // EOF
+
+            if (c == '\r' || c == '\n') {
+                // Enter pressed
+                terminal.writer().print("\r\n");
+                terminal.writer().flush();
+                return line.toString();
+
+            } else if (c == '\t') {
+                // TAB pressed — try to complete
+                String current = line.toString();
+                String completed = tryComplete(current);
+                if (completed != null) {
+                    // Clear current line and reprint
+                    // Move to start and clear
+                    terminal.writer().print("\r$ " + completed);
+                    terminal.writer().flush();
+                    line = new StringBuilder(completed);
+                }
+
+            } else if (c == 127 || c == '\b') {
+                // Backspace
+                if (line.length() > 0) {
+                    line.deleteCharAt(line.length() - 1);
+                    terminal.writer().print("\b \b");
+                    terminal.writer().flush();
+                }
+
+            } else {
+                // Normal character
+                line.append((char) c);
+                terminal.writer().print((char) c);
+                terminal.writer().flush();
+            }
+        }
+    }
+
+    // ── TAB COMPLETION LOGIC ─────────────────────────────────────────
+    static String tryComplete(String input) {
+        // Get all possible completions from builtins + PATH
+        List<String> candidates = new ArrayList<>();
+
+        // Check builtins
+        for (String builtin : BUILTINS) {
+            if (builtin.startsWith(input)) {
+                candidates.add(builtin);
+            }
+        }
+
+        // Check PATH executables
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv != null) {
+            for (String dir : pathEnv.split(File.pathSeparator)) {
+                File d = new File(dir);
+                if (d.isDirectory()) {
+                    File[] files = d.listFiles();
+                    if (files != null) {
+                        for (File f : files) {
+                            if (f.canExecute() && f.getName().startsWith(input)) {
+                                candidates.add(f.getName());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (candidates.size() == 1) {
+            return candidates.get(0) + " "; // single match → complete with space
+        }
+
+        return null; // no match or multiple matches
     }
 
     // ── PARSER ──────────────────────────────────────────────────────
