@@ -56,27 +56,27 @@ public class Main {
                 }
 
                 // EXTERNAL COMMANDS
-            } else {
+            }// PWD
+         else if (cmd.equals("pwd")) {
+            System.out.println(System.getProperty("user.dir")); }
+            else {
                 String foundPath = findInPath(cmd);
                 if (foundPath != null) {
+                    // Build command with just name (not full path) as argv[0]
                     List<String> command = new ArrayList<>();
-                    command.add(foundPath); // full path to find the executable
+                    command.add(cmd); // argv[0] = just command name
                     for (int i = 1; i < parts.length; i++) {
                         command.add(parts[i]);
                     }
+
                     ProcessBuilder pb = new ProcessBuilder(command);
                     pb.inheritIO();
 
-// Override argv[0] to be just the command name
-                    List<String> finalCommand = new ArrayList<>();
-                    finalCommand.add(cmd); // argv[0] = command name only
-                    for (int i = 1; i < parts.length; i++) {
-                        finalCommand.add(parts[i]);
-                    }
-                    pb = new ProcessBuilder(finalCommand);
-                    pb.inheritIO();
-// Tell OS where to find the executable via PATH
-                    pb.environment().put("PATH", System.getenv("PATH"));
+                    // Add the executable's directory to front of PATH
+                    String exeDir = new File(foundPath).getParent();
+                    String currentPath = System.getenv("PATH");
+                    pb.environment().put("PATH", exeDir + File.pathSeparator + currentPath);
+
                     Process process = pb.start();
                     process.waitFor();
                 } else {
@@ -86,7 +86,7 @@ public class Main {
         }
     }
 
-    // Helper: find command in PATH
+    // Helper: find command full path in PATH
     static String findInPath(String cmd) {
         String pathEnv = System.getenv("PATH");
         if (pathEnv == null) return null;
