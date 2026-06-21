@@ -15,7 +15,9 @@ public class Main {
 
             if (input.equals("exit") || input.equals("exist 0")) {
                break;
-            } else {
+            } else if (input.startsWith("echo ")) {
+                System.out.println(input.substring(5));
+            }else {
                 System.out.println(input + ": command not found");
             }
         }
