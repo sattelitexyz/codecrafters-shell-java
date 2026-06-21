@@ -133,7 +133,13 @@ public class Main {
 
                     // JOBS
                 } else if (cmd.equals("jobs")) {
-                    // will implement in next stage
+                    for (int i = 0; i < jobProcesses.size(); i++) {
+                        Process p = jobProcesses.get(i);
+                        String jobCmd = jobCommands.get(i);
+                        String marker = "+";
+                        String paddedStatus = String.format("%-24s", "Running");
+                        System.out.println("[" + (i + 1) + "]" + marker + "  " + paddedStatus + jobCmd + " &");
+                    }
 
                     // EXTERNAL COMMANDS
                 } else {
@@ -170,15 +176,12 @@ public class Main {
                         }
 
                         if (isBackground) {
-                            // Start without waiting
                             Process process = pb.start();
                             int jobNum = nextJobNumber++;
                             jobProcesses.add(process);
                             jobCommands.add(String.join(" ", cmdParts));
-                            // Print job number and PID
                             System.out.println("[" + jobNum + "] " + process.pid());
                         } else {
-                            // Foreground — wait for it
                             Process process = pb.start();
                             process.waitFor();
                         }
@@ -206,10 +209,8 @@ public class Main {
             FileInputStream fis = new FileInputStream(FileDescriptor.in);
             while (true) {
                 int c = fis.read();
-
-                if (c == -1 || c == 4) {
-                    return null;
-                } else if (c == '\r' || c == '\n') {
+                if (c == -1 || c == 4) return null;
+                else if (c == '\r' || c == '\n') {
                     System.out.print("\r\n");
                     System.out.flush();
                     return line.toString();
@@ -217,9 +218,7 @@ public class Main {
                     String completed = tryComplete(line.toString());
                     if (completed != null) {
                         int len = line.length();
-                        for (int i = 0; i < len; i++) {
-                            System.out.print("\b \b");
-                        }
+                        for (int i = 0; i < len; i++) System.out.print("\b \b");
                         System.out.print(completed);
                         System.out.flush();
                         line = new StringBuilder(completed);
@@ -244,15 +243,11 @@ public class Main {
     // ── TAB COMPLETION ───────────────────────────────────────────────
     static String tryComplete(String input) {
         if (input.isEmpty()) return null;
-
         List<String> candidates = new ArrayList<>();
-
         for (String builtin : BUILTINS) {
-            if (builtin.startsWith(input) && !candidates.contains(builtin)) {
+            if (builtin.startsWith(input) && !candidates.contains(builtin))
                 candidates.add(builtin);
-            }
         }
-
         String pathEnv = System.getenv("PATH");
         if (pathEnv != null) {
             for (String dir : pathEnv.split(File.pathSeparator)) {
@@ -262,19 +257,14 @@ public class Main {
                     if (files != null) {
                         for (File f : files) {
                             if (f.canExecute() && f.getName().startsWith(input)
-                                    && !candidates.contains(f.getName())) {
+                                    && !candidates.contains(f.getName()))
                                 candidates.add(f.getName());
-                            }
                         }
                     }
                 }
             }
         }
-
-        if (candidates.size() == 1) {
-            return candidates.get(0) + " ";
-        }
-
+        if (candidates.size() == 1) return candidates.get(0) + " ";
         return null;
     }
 
@@ -283,22 +273,14 @@ public class Main {
         List<String> tokens = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         int i = 0;
-
         while (i < input.length()) {
             char c = input.charAt(i);
-
             if (c == '\\') {
                 i++;
-                if (i < input.length()) {
-                    current.append(input.charAt(i));
-                    i++;
-                }
+                if (i < input.length()) { current.append(input.charAt(i)); i++; }
             } else if (c == '\'') {
                 i++;
-                while (i < input.length() && input.charAt(i) != '\'') {
-                    current.append(input.charAt(i));
-                    i++;
-                }
+                while (i < input.length() && input.charAt(i) != '\'') { current.append(input.charAt(i)); i++; }
                 i++;
             } else if (c == '"') {
                 i++;
@@ -306,35 +288,17 @@ public class Main {
                     char dc = input.charAt(i);
                     if (dc == '\\' && i + 1 < input.length()) {
                         char next = input.charAt(i + 1);
-                        if (next == '\\' || next == '"') {
-                            current.append(next);
-                            i += 2;
-                        } else {
-                            current.append(dc);
-                            i++;
-                        }
-                    } else {
-                        current.append(dc);
-                        i++;
-                    }
+                        if (next == '\\' || next == '"') { current.append(next); i += 2; }
+                        else { current.append(dc); i++; }
+                    } else { current.append(dc); i++; }
                 }
                 i++;
             } else if (c == ' ' || c == '\t') {
-                if (current.length() > 0) {
-                    tokens.add(current.toString());
-                    current = new StringBuilder();
-                }
+                if (current.length() > 0) { tokens.add(current.toString()); current = new StringBuilder(); }
                 i++;
-            } else {
-                current.append(c);
-                i++;
-            }
+            } else { current.append(c); i++; }
         }
-
-        if (current.length() > 0) {
-            tokens.add(current.toString());
-        }
-
+        if (current.length() > 0) tokens.add(current.toString());
         return tokens;
     }
 
@@ -342,13 +306,10 @@ public class Main {
     static String findInPath(String cmd) {
         String pathEnv = System.getenv("PATH");
         if (pathEnv == null) return null;
-
         String[] dirs = pathEnv.split(File.pathSeparator);
         for (String dir : dirs) {
             File file = new File(dir, cmd);
-            if (file.exists() && file.canExecute()) {
-                return file.getAbsolutePath();
-            }
+            if (file.exists() && file.canExecute()) return file.getAbsolutePath();
         }
         return null;
     }
