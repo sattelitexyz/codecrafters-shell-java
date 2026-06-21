@@ -8,10 +8,13 @@ public class Main {
             System.out.print("$ ");
             System.out.flush();
 
+            if(!scanner.hasNextLine()){
+                break;
+            }
             String input = scanner.nextLine();
 
             if (input.equals("exit 0") || input.equals("exist 0")) {
-                System.exit(0);
+               break;
             } else {
                 System.out.println(input + ": command not found");
             }
