@@ -15,6 +15,8 @@ public class Main {
         Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd", "jobs");
 
         while (true) {
+            reapJobs();
+
             System.out.print("$ ");
             System.out.flush();
 
@@ -131,6 +133,8 @@ public class Main {
                     }
 
                 } else if (cmd.equals("jobs")) {
+                    reapJobs();
+
                     int maxJobNum = -1, secondMaxJobNum = -1;
                     for (int jn : jobNumbers) {
                         if (jn > maxJobNum) {
@@ -141,10 +145,7 @@ public class Main {
                         }
                     }
 
-                    List<Integer> indicesToRemove = new ArrayList<>();
-
                     for (int i = 0; i < jobProcesses.size(); i++) {
-                        Process p = jobProcesses.get(i);
                         int jobNum = jobNumbers.get(i);
                         String jobCmd = jobCommands.get(i);
 
@@ -153,21 +154,8 @@ public class Main {
                         else if (jobNum == secondMaxJobNum) marker = "-";
                         else marker = " ";
 
-                        if (p.isAlive()) {
-                            String paddedStatus = String.format("%-24s", "Running");
-                            System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd + " &");
-                        } else {
-                            String paddedStatus = String.format("%-24s", "Done");
-                            System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd);
-                            indicesToRemove.add(i);
-                        }
-                    }
-
-                    for (int i = indicesToRemove.size() - 1; i >= 0; i--) {
-                        int idx = indicesToRemove.get(i);
-                        jobProcesses.remove(idx);
-                        jobCommands.remove(idx);
-                        jobNumbers.remove(idx);
+                        String paddedStatus = String.format("%-24s", "Running");
+                        System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd + " &");
                     }
 
                 } else {
@@ -228,6 +216,46 @@ public class Main {
                 System.setOut(originalOut);
                 System.setErr(originalErr);
             }
+        }
+    }
+
+    static void reapJobs() {
+        if (jobProcesses.isEmpty()) return;
+
+        int maxJobNum = -1, secondMaxJobNum = -1;
+        for (int jn : jobNumbers) {
+            if (jn > maxJobNum) {
+                secondMaxJobNum = maxJobNum;
+                maxJobNum = jn;
+            } else if (jn > secondMaxJobNum) {
+                secondMaxJobNum = jn;
+            }
+        }
+
+        List<Integer> indicesToRemove = new ArrayList<>();
+
+        for (int i = 0; i < jobProcesses.size(); i++) {
+            Process p = jobProcesses.get(i);
+            if (!p.isAlive()) {
+                int jobNum = jobNumbers.get(i);
+                String jobCmd = jobCommands.get(i);
+
+                String marker;
+                if (jobNum == maxJobNum) marker = "+";
+                else if (jobNum == secondMaxJobNum) marker = "-";
+                else marker = " ";
+
+                String paddedStatus = String.format("%-24s", "Done");
+                System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd);
+                indicesToRemove.add(i);
+            }
+        }
+
+        for (int i = indicesToRemove.size() - 1; i >= 0; i--) {
+            int idx = indicesToRemove.get(i);
+            jobProcesses.remove(idx);
+            jobCommands.remove(idx);
+            jobNumbers.remove(idx);
         }
     }
 
