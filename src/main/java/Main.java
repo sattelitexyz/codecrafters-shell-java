@@ -3,11 +3,11 @@ import java.util.*;
 
 public class Main {
     static String currentDir = System.getProperty("user.dir");
-    static final List<String> BUILTINS = List.of("echo", "exit", "type", "pwd", "cd");
+    static final List<String> BUILTINS = List.of("echo", "exit", "type", "pwd", "cd", "jobs");
 
     public static void main(String[] args) throws Exception {
 
-        Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd");
+        Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd", "jobs");
 
         while (true) {
             System.out.print("$ ");
@@ -70,13 +70,16 @@ public class Main {
             }
 
             try {
+                // EXIT
                 if (cmd.equals("exit")) {
                     break;
 
+                    // ECHO
                 } else if (cmd.equals("echo")) {
                     List<String> echoArgs = cmdParts.subList(1, cmdParts.size());
                     System.out.println(String.join(" ", echoArgs));
 
+                    // TYPE
                 } else if (cmd.equals("type")) {
                     if (cmdParts.size() < 2) {
                         System.err.println("type: missing argument");
@@ -94,9 +97,11 @@ public class Main {
                         }
                     }
 
+                    // PWD
                 } else if (cmd.equals("pwd")) {
                     System.out.println(currentDir);
 
+                    // CD
                 } else if (cmd.equals("cd")) {
                     if (cmdParts.size() >= 2) {
                         String path = cmdParts.get(1);
@@ -114,6 +119,11 @@ public class Main {
                         }
                     }
 
+                    // JOBS
+                } else if (cmd.equals("jobs")) {
+                    // empty for now - no background jobs yet
+
+                    // EXTERNAL COMMANDS
                 } else {
                     String foundPath = findInPath(cmd);
                     if (foundPath != null) {
@@ -166,7 +176,6 @@ public class Main {
     // ── RAW LINE READER WITH TAB ─────────────────────────────────────
     static String readLineWithTab() throws Exception {
         StringBuilder line = new StringBuilder();
-        // Set terminal to raw mode using stty
         Runtime.getRuntime().exec(new String[]{"sh", "-c", "stty raw -echo </dev/tty"}).waitFor();
 
         try {
@@ -174,16 +183,15 @@ public class Main {
             while (true) {
                 int c = fis.read();
 
-                if (c == -1 || c == 4) { // EOF or Ctrl+D
+                if (c == -1 || c == 4) {
                     return null;
                 } else if (c == '\r' || c == '\n') {
                     System.out.print("\r\n");
                     System.out.flush();
                     return line.toString();
-                } else if (c == 9) { // TAB = ASCII 9
+                } else if (c == 9) { // TAB
                     String completed = tryComplete(line.toString());
                     if (completed != null) {
-                        // Clear line and rewrite
                         int len = line.length();
                         for (int i = 0; i < len; i++) {
                             System.out.print("\b \b");
@@ -205,7 +213,6 @@ public class Main {
                 }
             }
         } finally {
-            // Restore terminal
             Runtime.getRuntime().exec(new String[]{"sh", "-c", "stty sane </dev/tty"}).waitFor();
         }
     }
@@ -216,14 +223,12 @@ public class Main {
 
         List<String> candidates = new ArrayList<>();
 
-        // Check builtins
         for (String builtin : BUILTINS) {
             if (builtin.startsWith(input) && !candidates.contains(builtin)) {
                 candidates.add(builtin);
             }
         }
 
-        // Check PATH executables
         String pathEnv = System.getenv("PATH");
         if (pathEnv != null) {
             for (String dir : pathEnv.split(File.pathSeparator)) {
@@ -243,7 +248,7 @@ public class Main {
         }
 
         if (candidates.size() == 1) {
-            return candidates.get(0) + " "; // complete with space
+            return candidates.get(0) + " ";
         }
 
         return null;
