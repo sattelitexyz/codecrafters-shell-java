@@ -60,13 +60,23 @@ public class Main {
                 String foundPath = findInPath(cmd);
                 if (foundPath != null) {
                     List<String> command = new ArrayList<>();
-                    command.add(foundPath); // full path for execution
+                    command.add(foundPath); // full path to find the executable
                     for (int i = 1; i < parts.length; i++) {
                         command.add(parts[i]);
                     }
                     ProcessBuilder pb = new ProcessBuilder(command);
                     pb.inheritIO();
-                    pb.environment().put("_", cmd); // arg0 as command name
+
+// Override argv[0] to be just the command name
+                    List<String> finalCommand = new ArrayList<>();
+                    finalCommand.add(cmd); // argv[0] = command name only
+                    for (int i = 1; i < parts.length; i++) {
+                        finalCommand.add(parts[i]);
+                    }
+                    pb = new ProcessBuilder(finalCommand);
+                    pb.inheritIO();
+// Tell OS where to find the executable via PATH
+                    pb.environment().put("PATH", System.getenv("PATH"));
                     Process process = pb.start();
                     process.waitFor();
                 } else {
