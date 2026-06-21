@@ -27,14 +27,12 @@ public class Main {
             List<String> parts = parseInput(input);
             if (parts.isEmpty()) continue;
 
-            // ── Check for background job (&) ────────────────────────
             boolean isBackground = false;
             if (!parts.isEmpty() && parts.get(parts.size() - 1).equals("&")) {
                 isBackground = true;
                 parts = new ArrayList<>(parts.subList(0, parts.size() - 1));
             }
 
-            // ── Detect redirection ──────────────────────────────────
             String stdoutFile = null;
             String stderrFile = null;
             boolean appendStdout = false;
@@ -67,7 +65,6 @@ public class Main {
             if (cmdParts.isEmpty()) continue;
             String cmd = cmdParts.get(0);
 
-            // ── Setup redirection ───────────────────────────────────
             PrintStream originalOut = System.out;
             PrintStream originalErr = System.err;
 
@@ -83,16 +80,13 @@ public class Main {
             }
 
             try {
-                // EXIT
                 if (cmd.equals("exit")) {
                     break;
 
-                    // ECHO
                 } else if (cmd.equals("echo")) {
                     List<String> echoArgs = cmdParts.subList(1, cmdParts.size());
                     System.out.println(String.join(" ", echoArgs));
 
-                    // TYPE
                 } else if (cmd.equals("type")) {
                     if (cmdParts.size() < 2) {
                         System.err.println("type: missing argument");
@@ -110,11 +104,9 @@ public class Main {
                         }
                     }
 
-                    // PWD
                 } else if (cmd.equals("pwd")) {
                     System.out.println(currentDir);
 
-                    // CD
                 } else if (cmd.equals("cd")) {
                     if (cmdParts.size() >= 2) {
                         String path = cmdParts.get(1);
@@ -132,7 +124,6 @@ public class Main {
                         }
                     }
 
-                    // JOBS
                 } else if (cmd.equals("jobs")) {
                     int maxJobNum = -1, secondMaxJobNum = -1;
                     for (int jn : jobNumbers) {
@@ -144,7 +135,10 @@ public class Main {
                         }
                     }
 
+                    List<Integer> indicesToRemove = new ArrayList<>();
+
                     for (int i = 0; i < jobProcesses.size(); i++) {
+                        Process p = jobProcesses.get(i);
                         int jobNum = jobNumbers.get(i);
                         String jobCmd = jobCommands.get(i);
 
@@ -153,11 +147,23 @@ public class Main {
                         else if (jobNum == secondMaxJobNum) marker = "-";
                         else marker = " ";
 
-                        String paddedStatus = String.format("%-24s", "Running");
-                        System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd + " &");
+                        if (p.isAlive()) {
+                            String paddedStatus = String.format("%-24s", "Running");
+                            System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd + " &");
+                        } else {
+                            String paddedStatus = String.format("%-24s", "Done");
+                            System.out.println("[" + jobNum + "]" + marker + "  " + paddedStatus + jobCmd);
+                            indicesToRemove.add(i);
+                        }
                     }
 
-                    // EXTERNAL COMMANDS
+                    for (int i = indicesToRemove.size() - 1; i >= 0; i--) {
+                        int idx = indicesToRemove.get(i);
+                        jobProcesses.remove(idx);
+                        jobCommands.remove(idx);
+                        jobNumbers.remove(idx);
+                    }
+
                 } else {
                     String foundPath = findInPath(cmd);
                     if (foundPath != null) {
@@ -217,7 +223,6 @@ public class Main {
         }
     }
 
-    // ── RAW LINE READER WITH TAB ─────────────────────────────────────
     static String readLineWithTab() throws Exception {
         StringBuilder line = new StringBuilder();
         Runtime.getRuntime().exec(new String[]{"sh", "-c", "stty raw -echo </dev/tty"}).waitFor();
@@ -257,7 +262,6 @@ public class Main {
         }
     }
 
-    // ── TAB COMPLETION ───────────────────────────────────────────────
     static String tryComplete(String input) {
         if (input.isEmpty()) return null;
         List<String> candidates = new ArrayList<>();
@@ -285,7 +289,6 @@ public class Main {
         return null;
     }
 
-    // ── PARSER ──────────────────────────────────────────────────────
     static List<String> parseInput(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder current = new StringBuilder();
@@ -319,7 +322,6 @@ public class Main {
         return tokens;
     }
 
-    // ── PATH FINDER ─────────────────────────────────────────────────
     static String findInPath(String cmd) {
         String pathEnv = System.getenv("PATH");
         if (pathEnv == null) return null;
