@@ -5,7 +5,6 @@ public class Main {
     static String currentDir = System.getProperty("user.dir");
     static final List<String> BUILTINS = List.of("echo", "exit", "type", "pwd", "cd", "jobs");
 
-    // ── Job tracking ─────────────────────────────────────────────────
     static List<Process> jobProcesses = new ArrayList<>();
     static List<String> jobCommands = new ArrayList<>();
     static List<Integer> jobNumbers = new ArrayList<>();
@@ -68,15 +67,22 @@ public class Main {
             PrintStream originalOut = System.out;
             PrintStream originalErr = System.err;
 
-            if (stdoutFile != null) {
-                File f = new File(stdoutFile);
-                if (!f.isAbsolute()) f = new File(currentDir, stdoutFile);
-                System.setOut(new PrintStream(new FileOutputStream(f, appendStdout)));
-            }
-            if (stderrFile != null) {
-                File f = new File(stderrFile);
-                if (!f.isAbsolute()) f = new File(currentDir, stderrFile);
-                System.setErr(new PrintStream(new FileOutputStream(f, appendStderr)));
+            try {
+                if (stdoutFile != null) {
+                    File f = resolveAndPrepare(stdoutFile);
+                    System.setOut(new PrintStream(new FileOutputStream(f, appendStdout)));
+                }
+                if (stderrFile != null) {
+                    File f = resolveAndPrepare(stderrFile);
+                    System.setErr(new PrintStream(new FileOutputStream(f, appendStderr)));
+                }
+            } catch (IOException e) {
+                System.out.flush();
+                System.err.flush();
+                System.setOut(originalOut);
+                System.setErr(originalErr);
+                System.err.println(cmd + ": " + e.getMessage());
+                continue;
             }
 
             try {
@@ -167,46 +173,48 @@ public class Main {
                 } else {
                     String foundPath = findInPath(cmd);
                     if (foundPath != null) {
-                        List<String> command = new ArrayList<>();
-                        command.add(cmd);
-                        for (int i = 1; i < cmdParts.size(); i++) {
-                            command.add(cmdParts.get(i));
-                        }
-                        ProcessBuilder pb = new ProcessBuilder(command);
-                        pb.directory(new File(currentDir));
-                        String exeDir = new File(foundPath).getParent();
-                        pb.environment().put("PATH", exeDir + File.pathSeparator + System.getenv("PATH"));
+                        try {
+                            List<String> command = new ArrayList<>();
+                            command.add(cmd);
+                            for (int i = 1; i < cmdParts.size(); i++) {
+                                command.add(cmdParts.get(i));
+                            }
+                            ProcessBuilder pb = new ProcessBuilder(command);
+                            pb.directory(new File(currentDir));
+                            String exeDir = new File(foundPath).getParent();
+                            pb.environment().put("PATH", exeDir + File.pathSeparator + System.getenv("PATH"));
 
-                        if (stdoutFile != null) {
-                            File f = new File(stdoutFile);
-                            if (!f.isAbsolute()) f = new File(currentDir, stdoutFile);
-                            pb.redirectOutput(appendStdout
-                                    ? ProcessBuilder.Redirect.appendTo(f)
-                                    : ProcessBuilder.Redirect.to(f));
-                        } else {
-                            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                        }
+                            if (stdoutFile != null) {
+                                File f = resolveAndPrepare(stdoutFile);
+                                pb.redirectOutput(appendStdout
+                                        ? ProcessBuilder.Redirect.appendTo(f)
+                                        : ProcessBuilder.Redirect.to(f));
+                            } else {
+                                pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                            }
 
-                        if (stderrFile != null) {
-                            File f = new File(stderrFile);
-                            if (!f.isAbsolute()) f = new File(currentDir, stderrFile);
-                            pb.redirectError(appendStderr
-                                    ? ProcessBuilder.Redirect.appendTo(f)
-                                    : ProcessBuilder.Redirect.to(f));
-                        } else {
-                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                        }
+                            if (stderrFile != null) {
+                                File f = resolveAndPrepare(stderrFile);
+                                pb.redirectError(appendStderr
+                                        ? ProcessBuilder.Redirect.appendTo(f)
+                                        : ProcessBuilder.Redirect.to(f));
+                            } else {
+                                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                            }
 
-                        if (isBackground) {
-                            Process process = pb.start();
-                            int jobNum = nextJobNumber++;
-                            jobProcesses.add(process);
-                            jobCommands.add(String.join(" ", cmdParts));
-                            jobNumbers.add(jobNum);
-                            System.out.println("[" + jobNum + "] " + process.pid());
-                        } else {
-                            Process process = pb.start();
-                            process.waitFor();
+                            if (isBackground) {
+                                Process process = pb.start();
+                                int jobNum = nextJobNumber++;
+                                jobProcesses.add(process);
+                                jobCommands.add(String.join(" ", cmdParts));
+                                jobNumbers.add(jobNum);
+                                System.out.println("[" + jobNum + "] " + process.pid());
+                            } else {
+                                Process process = pb.start();
+                                process.waitFor();
+                            }
+                        } catch (IOException e) {
+                            System.err.println(cmd + ": " + e.getMessage());
                         }
 
                     } else {
@@ -221,6 +229,16 @@ public class Main {
                 System.setErr(originalErr);
             }
         }
+    }
+
+    static File resolveAndPrepare(String path) {
+        File f = new File(path);
+        if (!f.isAbsolute()) f = new File(currentDir, path);
+        File parent = f.getParentFile();
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs();
+        }
+        return f;
     }
 
     static String readLineWithTab() throws Exception {
