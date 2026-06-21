@@ -29,6 +29,14 @@ public class Main {
             List<String> parts = parseInput(input);
             if (parts.isEmpty()) continue;
 
+            // ── PIPELINE DETECTION ────────────────────────────────────
+            // If a bare "|" token is present, split into command segments
+            // and run as a pipeline (two external commands, foreground only).
+            if (parts.contains("|")) {
+                runPipeline(parts);
+                continue;
+            }
+
             boolean isBackground = false;
             if (!parts.isEmpty() && parts.get(parts.size() - 1).equals("&")) {
                 isBackground = true;
@@ -199,6 +207,71 @@ public class Main {
         }
     }
 
+    // ── PIPELINES ──────────────────────────────────────────────────────
+    // Splits tokens on bare "|" into per-command segments, builds one
+    // ProcessBuilder per segment (resolved via findInPath, same as single
+    // external commands), and links them with ProcessBuilder.startPipeline
+    // so stdout of each feeds directly into stdin of the next at the OS
+    // level (required for streaming commands like `tail -f` to work).
+    // First command's stdin and last command's stdout/stderr are inherited
+    // from the shell's terminal. Foreground only — waits on the last
+    // process in the pipeline for its exit status.
+    static void runPipeline(List<String> tokens) {
+        List<List<String>> segments = new ArrayList<>();
+        List<String> current = new ArrayList<>();
+        for (String tok : tokens) {
+            if (tok.equals("|")) {
+                segments.add(current);
+                current = new ArrayList<>();
+            } else {
+                current.add(tok);
+            }
+        }
+        segments.add(current);
+
+        // Validate segments and resolve each command up front.
+        List<ProcessBuilder> builders = new ArrayList<>();
+        for (List<String> seg : segments) {
+            if (seg.isEmpty()) {
+                System.err.println("syntax error: empty command in pipeline");
+                return;
+            }
+            String cmd = seg.get(0);
+            String foundPath = findInPath(cmd);
+            if (foundPath == null) {
+                System.err.println(cmd + ": command not found");
+                return;
+            }
+            ProcessBuilder pb = new ProcessBuilder(seg);
+            pb.directory(new File(currentDir));
+            String exeDir = new File(foundPath).getParent();
+            pb.environment().put("PATH", exeDir + File.pathSeparator + System.getenv("PATH"));
+            builders.add(pb);
+        }
+
+        builders.get(0).redirectInput(ProcessBuilder.Redirect.INHERIT);
+        ProcessBuilder last = builders.get(builders.size() - 1);
+        last.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+        for (ProcessBuilder pb : builders) {
+            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+        }
+
+        try {
+            List<Process> processes = ProcessBuilder.startPipeline(builders);
+            // Wait on the last process for the pipeline's exit status (shell semantics).
+            Process tail = processes.get(processes.size() - 1);
+            tail.waitFor();
+            // Reap the rest so they don't linger as zombies once their pipe closes.
+            for (Process p : processes) {
+                if (p != tail) p.waitFor();
+            }
+        } catch (IOException e) {
+            System.err.println("pipeline: " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     // ── JOB NUMBER RECYCLING ──────────────────────────────────────────
     // Next job number = (highest number currently in the table) + 1,
     // or 1 if the table is empty. Numbers are never tracked by a separate
@@ -300,6 +373,10 @@ public class Main {
                 i++;
             } else if (c == ' ' || c == '\t') {
                 if (current.length() > 0) { tokens.add(current.toString()); current = new StringBuilder(); }
+                i++;
+            } else if (c == '|') {
+                if (current.length() > 0) { tokens.add(current.toString()); current = new StringBuilder(); }
+                tokens.add("|");
                 i++;
             } else { current.append(c); i++; }
         }
