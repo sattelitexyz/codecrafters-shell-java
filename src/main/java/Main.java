@@ -117,7 +117,15 @@ public class Main {
         while (i < input.length()) {
             char c = input.charAt(i);
 
-            if (c == '\'') {
+            if (c == '\\') {
+                // Backslash OUTSIDE quotes — escape next character
+                i++; // skip backslash
+                if (i < input.length()) {
+                    current.append(input.charAt(i)); // add next char literally
+                    i++;
+                }
+
+            } else if (c == '\'') {
                 // Single quote — everything literal until closing '
                 i++; // skip opening quote
                 while (i < input.length() && input.charAt(i) != '\'') {
