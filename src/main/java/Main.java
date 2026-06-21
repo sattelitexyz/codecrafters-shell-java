@@ -31,7 +31,8 @@ public class Main {
 
             // ── PIPELINE DETECTION ────────────────────────────────────
             // If a bare "|" token is present, split into command segments
-            // and run as a pipeline (builtins and external commands, any position).
+            // and run as a pipeline (any number of stages, builtins or
+            // external commands in any position, foreground only).
             if (parts.contains("|")) {
                 runPipeline(parts);
                 continue;
@@ -221,13 +222,16 @@ public class Main {
     // *complete* output is first materialized as an in-memory byte array,
     // then handed to the next stage as its input. This sacrifices true
     // streaming concurrency between stages but is correct and simple,
-    // which matters more here since this stage's tests only require
-    // finite output (builtins never produce unbounded output).
+    // which matters more here since builtins never produce unbounded output.
     //
     // Consecutive external commands ARE still chained as a true OS-level
-    // pipeline via ProcessBuilder.startPipeline, so streaming commands
-    // like `tail -f | head` (no builtins involved, from the prior stage)
-    // keep working exactly as before.
+    // pipeline via ProcessBuilder.startPipeline, which natively supports
+    // any number of stages — so a run of N consecutive external commands
+    // (e.g. `cat | head | wc`, or a 4-stage `ls | tail | head | grep`)
+    // is started as a single multi-process OS pipe, not stitched together
+    // one pair at a time. This is what makes 3+ stage pipelines work
+    // without any extra special-casing beyond grouping consecutive
+    // external segments into one "run" before starting them.
     //
     // Foreground only — runs every stage to completion before returning.
     static void runPipeline(List<String> tokens) {
@@ -297,7 +301,8 @@ public class Main {
 
             } else {
                 // Collect the run of consecutive external segments starting at i,
-                // so they can still be chained as a true OS pipe (e.g. tail -f | head).
+                // so a chain of any length is started as a single true OS pipe
+                // (e.g. cat | head | wc, or a 4-stage ls | tail | head | grep).
                 int start = i;
                 int end = i;
                 while (end + 1 < n && !isBuiltinSeg[end + 1]) end++;
