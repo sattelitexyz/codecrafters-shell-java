@@ -8,7 +8,6 @@ public class Main {
     static List<Process> jobProcesses = new ArrayList<>();
     static List<String> jobCommands = new ArrayList<>();
     static List<Integer> jobNumbers = new ArrayList<>();
-    static int nextJobNumber = 1;
 
     public static void main(String[] args) throws Exception {
 
@@ -173,7 +172,7 @@ public class Main {
 
                             if (isBackground) {
                                 Process process = pb.start();
-                                int jobNum = nextJobNumber++;
+                                int jobNum = getNextJobNumber();
                                 jobProcesses.add(process);
                                 jobCommands.add(String.join(" ", cmdParts));
                                 jobNumbers.add(jobNum);
@@ -200,13 +199,24 @@ public class Main {
         }
     }
 
+    // ── JOB NUMBER RECYCLING ──────────────────────────────────────────
+    // Next job number = (highest number currently in the table) + 1,
+    // or 1 if the table is empty. Numbers are never tracked by a separate
+    // ever-incrementing counter, so they get reused once jobs are reaped.
+    static int getNextJobNumber() {
+        if (jobNumbers.isEmpty()) return 1;
+        int max = jobNumbers.get(0);
+        for (int jn : jobNumbers) {
+            if (jn > max) max = jn;
+        }
+        return max + 1;
+    }
+
     // ── UNIFIED JOB LISTING / REAPING ─────────────────────────────────
-    // Walks the job table in list order (which is job-number order, since
-    // jobs are only ever appended). For each job:
+    // Walks the job table in list order. For each job:
     //   - if it has exited: print it as "Done" (no trailing &), queue for removal
     //   - if it's still running: print it as "Running" ONLY when printRunning is true
-    // Markers (+/-) are computed fresh from the full job table before printing,
-    // so they reflect the state *before* this call's removals.
+    // Markers (+/-) are computed fresh from the full job table before printing.
     // After the loop, all Done jobs are removed from the table.
     //
     // printRunning = true  -> used by the `jobs` builtin (full listing)
