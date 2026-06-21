@@ -23,7 +23,6 @@ public class Main {
             String input = scanner.nextLine();
             if (input.trim().isEmpty()) continue;
 
-            // Use proper parser instead of split
             List<String> parts = parseInput(input);
             if (parts.isEmpty()) continue;
 
@@ -66,7 +65,6 @@ public class Main {
 
                 String path = parts.get(1);
 
-                // Handle ~ (home directory)
                 if (path.equals("~")) {
                     path = System.getenv("HOME");
                     if (path == null) path = System.getProperty("user.home");
@@ -74,7 +72,6 @@ public class Main {
 
                 File dir = new File(path);
 
-                // If not absolute, resolve relative to currentDir
                 if (!dir.isAbsolute()) {
                     dir = new File(currentDir, path);
                 }
@@ -121,7 +118,7 @@ public class Main {
             char c = input.charAt(i);
 
             if (c == '\'') {
-                // Single quote — read until closing single quote
+                // Single quote — everything literal until closing '
                 i++; // skip opening quote
                 while (i < input.length() && input.charAt(i) != '\'') {
                     current.append(input.charAt(i));
@@ -129,8 +126,17 @@ public class Main {
                 }
                 i++; // skip closing quote
 
+            } else if (c == '"') {
+                // Double quote — everything literal until closing "
+                i++; // skip opening quote
+                while (i < input.length() && input.charAt(i) != '"') {
+                    current.append(input.charAt(i));
+                    i++;
+                }
+                i++; // skip closing quote
+
             } else if (c == ' ' || c == '\t') {
-                // Whitespace — end of token
+                // Whitespace outside quotes — token separator
                 if (current.length() > 0) {
                     tokens.add(current.toString());
                     current = new StringBuilder();
@@ -144,7 +150,7 @@ public class Main {
             }
         }
 
-        // Add last token if any
+        // Add last token
         if (current.length() > 0) {
             tokens.add(current.toString());
         }
