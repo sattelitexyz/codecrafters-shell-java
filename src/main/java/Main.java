@@ -1,15 +1,5 @@
-import org.jline.terminal.Terminal;
-import org.jline.terminal.TerminalBuilder;
-import org.jline.utils.InfoCmp;
-
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.PrintStream;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
-import java.util.logging.Level;
-import java.util.logging.Logger;
+import java.io.*;
+import java.util.*;
 
 public class Main {
     static String currentDir = System.getProperty("user.dir");
@@ -17,23 +7,13 @@ public class Main {
 
     public static void main(String[] args) throws Exception {
 
-        Logger.getLogger("org.jline").setLevel(Level.OFF);
-
-        Terminal terminal = TerminalBuilder.builder()
-                .system(true)
-                .build();
-
-        terminal.enterRawMode();
-
         Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd");
 
         while (true) {
-            // Print prompt
-            terminal.writer().print("$ ");
-            terminal.writer().flush();
+            System.out.print("$ ");
+            System.out.flush();
 
-            // Read input manually char by char
-            String input = readLineWithTab(terminal);
+            String input = readLineWithTab();
 
             if (input == null) break;
             if (input.trim().isEmpty()) continue;
@@ -181,62 +161,64 @@ public class Main {
                 System.setErr(originalErr);
             }
         }
-
-        terminal.close();
     }
 
-    // ── MANUAL LINE READER WITH TAB COMPLETION ───────────────────────
-    static String readLineWithTab(Terminal terminal) throws Exception {
+    // ── RAW LINE READER WITH TAB ─────────────────────────────────────
+    static String readLineWithTab() throws Exception {
         StringBuilder line = new StringBuilder();
+        // Set terminal to raw mode using stty
+        Runtime.getRuntime().exec(new String[]{"sh", "-c", "stty raw -echo </dev/tty"}).waitFor();
 
-        while (true) {
-            int c = terminal.reader().read();
+        try {
+            FileInputStream fis = new FileInputStream(FileDescriptor.in);
+            while (true) {
+                int c = fis.read();
 
-            if (c == -1) return null; // EOF
-
-            if (c == '\r' || c == '\n') {
-                // Enter pressed
-                terminal.writer().print("\r\n");
-                terminal.writer().flush();
-                return line.toString();
-
-            } else if (c == '\t') {
-                // TAB pressed — try to complete
-                String current = line.toString();
-                String completed = tryComplete(current);
-                if (completed != null) {
-                    // Clear current line and reprint
-                    // Move to start and clear
-                    terminal.writer().print("\r$ " + completed);
-                    terminal.writer().flush();
-                    line = new StringBuilder(completed);
+                if (c == -1 || c == 4) { // EOF or Ctrl+D
+                    return null;
+                } else if (c == '\r' || c == '\n') {
+                    System.out.print("\r\n");
+                    System.out.flush();
+                    return line.toString();
+                } else if (c == 9) { // TAB = ASCII 9
+                    String completed = tryComplete(line.toString());
+                    if (completed != null) {
+                        // Clear line and rewrite
+                        int len = line.length();
+                        for (int i = 0; i < len; i++) {
+                            System.out.print("\b \b");
+                        }
+                        System.out.print(completed);
+                        System.out.flush();
+                        line = new StringBuilder(completed);
+                    }
+                } else if (c == 127 || c == 8) { // Backspace
+                    if (line.length() > 0) {
+                        line.deleteCharAt(line.length() - 1);
+                        System.out.print("\b \b");
+                        System.out.flush();
+                    }
+                } else {
+                    line.append((char) c);
+                    System.out.print((char) c);
+                    System.out.flush();
                 }
-
-            } else if (c == 127 || c == '\b') {
-                // Backspace
-                if (line.length() > 0) {
-                    line.deleteCharAt(line.length() - 1);
-                    terminal.writer().print("\b \b");
-                    terminal.writer().flush();
-                }
-
-            } else {
-                // Normal character
-                line.append((char) c);
-                terminal.writer().print((char) c);
-                terminal.writer().flush();
             }
+        } finally {
+            // Restore terminal
+            Runtime.getRuntime().exec(new String[]{"sh", "-c", "stty sane </dev/tty"}).waitFor();
         }
     }
 
-    // ── TAB COMPLETION LOGIC ─────────────────────────────────────────
+    // ── TAB COMPLETION ───────────────────────────────────────────────
     static String tryComplete(String input) {
-        // Get all possible completions from builtins + PATH
+        if (input.isEmpty()) return null;
+
         List<String> candidates = new ArrayList<>();
 
         // Check builtins
         for (String builtin : BUILTINS) {
-            if (builtin.startsWith(input)) {
+            if (builtin.startsWith(input) && !candidates.contains(builtin)) {
                 candidates.add(builtin);
             }
         }
@@ -250,7 +232,8 @@ public class Main {
                     File[] files = d.listFiles();
                     if (files != null) {
                         for (File f : files) {
-                            if (f.canExecute() && f.getName().startsWith(input)) {
+                            if (f.canExecute() && f.getName().startsWith(input)
+                                    && !candidates.contains(f.getName())) {
                                 candidates.add(f.getName());
                             }
                         }
@@ -260,10 +243,10 @@ public class Main {
         }
 
         if (candidates.size() == 1) {
-            return candidates.get(0) + " "; // single match → complete with space
+            return candidates.get(0) + " "; // complete with space
         }
 
-        return null; // no match or multiple matches
+        return null;
     }
 
     // ── PARSER ──────────────────────────────────────────────────────
