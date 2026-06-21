@@ -41,9 +41,17 @@ public class Main {
                     stdoutFile = parts.get(i + 1);
                     appendStdout = false;
                     i++;
+                } else if ((p.equals(">>") || p.equals("1>>")) && i + 1 < parts.size()) {
+                    stdoutFile = parts.get(i + 1);
+                    appendStdout = true;  // ← append mode
+                    i++;
                 } else if (p.equals("2>") && i + 1 < parts.size()) {
                     stderrFile = parts.get(i + 1);
                     appendStderr = false;
+                    i++;
+                } else if (p.equals("2>>") && i + 1 < parts.size()) {
+                    stderrFile = parts.get(i + 1);
+                    appendStderr = true;  // ← append mode
                     i++;
                 } else {
                     cmdParts.add(p);
@@ -53,7 +61,7 @@ public class Main {
             if (cmdParts.isEmpty()) continue;
             String cmd = cmdParts.get(0);
 
-            // ── Setup stdout redirection ────────────────────────────
+            // ── Setup redirection ───────────────────────────────────
             PrintStream originalOut = System.out;
             PrintStream originalErr = System.err;
 
