@@ -13,6 +13,7 @@ public class Main {
     public static void main(String[] args) throws Exception {
 
         Set<String> builtins = Set.of("echo", "exit", "type", "pwd", "cd", "jobs");
+        BufferedReader stdinReader = new BufferedReader(new InputStreamReader(System.in));
 
         while (true) {
             reapJobs();
@@ -20,7 +21,7 @@ public class Main {
             System.out.print("$ ");
             System.out.flush();
 
-            String input = readLineWithTab();
+            String input = stdinReader.readLine();
 
             if (input == null) break;
             if (input.trim().isEmpty()) continue;
@@ -267,72 +268,6 @@ public class Main {
             parent.mkdirs();
         }
         return f;
-    }
-
-    static String readLineWithTab() throws Exception {
-        StringBuilder line = new StringBuilder();
-        Runtime.getRuntime().exec(new String[]{"sh", "-c", "stty raw -echo </dev/tty"}).waitFor();
-
-        try {
-            FileInputStream fis = new FileInputStream(FileDescriptor.in);
-            while (true) {
-                int c = fis.read();
-                if (c == -1 || c == 4) return null;
-                else if (c == '\r' || c == '\n') {
-                    System.out.print("\r\n");
-                    System.out.flush();
-                    return line.toString();
-                } else if (c == 9) {
-                    String completed = tryComplete(line.toString());
-                    if (completed != null) {
-                        int len = line.length();
-                        for (int i = 0; i < len; i++) System.out.print("\b \b");
-                        System.out.print(completed);
-                        System.out.flush();
-                        line = new StringBuilder(completed);
-                    }
-                } else if (c == 127 || c == 8) {
-                    if (line.length() > 0) {
-                        line.deleteCharAt(line.length() - 1);
-                        System.out.print("\b \b");
-                        System.out.flush();
-                    }
-                } else {
-                    line.append((char) c);
-                    System.out.print((char) c);
-                    System.out.flush();
-                }
-            }
-        } finally {
-            Runtime.getRuntime().exec(new String[]{"sh", "-c", "stty sane </dev/tty"}).waitFor();
-        }
-    }
-
-    static String tryComplete(String input) {
-        if (input.isEmpty()) return null;
-        List<String> candidates = new ArrayList<>();
-        for (String builtin : BUILTINS) {
-            if (builtin.startsWith(input) && !candidates.contains(builtin))
-                candidates.add(builtin);
-        }
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv != null) {
-            for (String dir : pathEnv.split(File.pathSeparator)) {
-                File d = new File(dir);
-                if (d.isDirectory()) {
-                    File[] files = d.listFiles();
-                    if (files != null) {
-                        for (File f : files) {
-                            if (f.canExecute() && f.getName().startsWith(input)
-                                    && !candidates.contains(f.getName()))
-                                candidates.add(f.getName());
-                        }
-                    }
-                }
-            }
-        }
-        if (candidates.size() == 1) return candidates.get(0) + " ";
-        return null;
     }
 
     static List<String> parseInput(String input) {
