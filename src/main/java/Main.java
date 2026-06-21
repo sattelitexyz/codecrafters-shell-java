@@ -29,15 +29,22 @@ public class Main {
             if (parts.isEmpty()) continue;
 
             // ── Detect redirection ──────────────────────────────────
-            String stdoutFile = null;  // file to redirect stdout
+            String stdoutFile = null;
+            String stderrFile = null;
             boolean appendStdout = false;
+            boolean appendStderr = false;
             List<String> cmdParts = new ArrayList<>();
 
             for (int i = 0; i < parts.size(); i++) {
                 String p = parts.get(i);
                 if ((p.equals(">") || p.equals("1>")) && i + 1 < parts.size()) {
                     stdoutFile = parts.get(i + 1);
-                    i++; // skip filename
+                    appendStdout = false;
+                    i++;
+                } else if (p.equals("2>") && i + 1 < parts.size()) {
+                    stderrFile = parts.get(i + 1);
+                    appendStderr = false;
+                    i++;
                 } else {
                     cmdParts.add(p);
                 }
@@ -48,11 +55,17 @@ public class Main {
 
             // ── Setup stdout redirection ────────────────────────────
             PrintStream originalOut = System.out;
+            PrintStream originalErr = System.err;
+
             if (stdoutFile != null) {
                 File f = new File(stdoutFile);
                 if (!f.isAbsolute()) f = new File(currentDir, stdoutFile);
-                PrintStream fileOut = new PrintStream(new FileOutputStream(f, appendStdout));
-                System.setOut(fileOut);
+                System.setOut(new PrintStream(new FileOutputStream(f, appendStdout)));
+            }
+            if (stderrFile != null) {
+                File f = new File(stderrFile);
+                if (!f.isAbsolute()) f = new File(currentDir, stderrFile);
+                System.setErr(new PrintStream(new FileOutputStream(f, appendStderr)));
             }
 
             try {
@@ -68,7 +81,7 @@ public class Main {
                     // TYPE
                 } else if (cmd.equals("type")) {
                     if (cmdParts.size() < 2) {
-                        System.out.println("type: missing argument");
+                        System.err.println("type: missing argument");
                     } else {
                         String typeCmd = cmdParts.get(1);
                         if (builtins.contains(typeCmd)) {
@@ -78,7 +91,7 @@ public class Main {
                             if (foundPath != null) {
                                 System.out.println(typeCmd + " is " + foundPath);
                             } else {
-                                System.out.println(typeCmd + ": not found");
+                                System.err.println(typeCmd + ": not found");
                             }
                         }
                     }
@@ -119,10 +132,9 @@ public class Main {
                         ProcessBuilder pb = new ProcessBuilder(command);
                         pb.directory(new File(currentDir));
                         String exeDir = new File(foundPath).getParent();
-                        String currentPath = System.getenv("PATH");
-                        pb.environment().put("PATH", exeDir + File.pathSeparator + currentPath);
+                        pb.environment().put("PATH", exeDir + File.pathSeparator + System.getenv("PATH"));
 
-                        // Redirect stdout to file if needed
+                        // stdout
                         if (stdoutFile != null) {
                             File f = new File(stdoutFile);
                             if (!f.isAbsolute()) f = new File(currentDir, stdoutFile);
@@ -132,19 +144,30 @@ public class Main {
                         } else {
                             pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         }
-                        pb.redirectError(ProcessBuilder.Redirect.INHERIT); // stderr always to terminal
+
+                        // stderr
+                        if (stderrFile != null) {
+                            File f = new File(stderrFile);
+                            if (!f.isAbsolute()) f = new File(currentDir, stderrFile);
+                            pb.redirectError(appendStderr
+                                    ? ProcessBuilder.Redirect.appendTo(f)
+                                    : ProcessBuilder.Redirect.to(f));
+                        } else {
+                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                        }
 
                         Process process = pb.start();
                         process.waitFor();
                     } else {
-                        System.out.println(cmd + ": command not found");
+                        System.err.println(cmd + ": command not found");
                     }
                 }
 
             } finally {
-                // Always restore stdout
                 System.out.flush();
+                System.err.flush();
                 System.setOut(originalOut);
+                System.setErr(originalErr);
             }
         }
     }
