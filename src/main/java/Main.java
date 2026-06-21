@@ -274,13 +274,25 @@ public class Main {
         int i = 0;
         while (i < n) {
             boolean isFirst = (i == 0);
+            boolean isLast = (i == n - 1);
 
             if (isBuiltinSeg[i]) {
                 // Run the single builtin stage, capturing its stdout into memory.
                 ByteArrayOutputStream buf = new ByteArrayOutputStream();
                 InputStream stdinForBuiltin = isFirst ? null : new ByteArrayInputStream(carryIn);
                 runBuiltinSegment(segments.get(i), stdinForBuiltin, buf);
-                carryIn = buf.toByteArray();
+                byte[] produced = buf.toByteArray();
+
+                if (isLast) {
+                    // Nothing downstream will consume this — it's the pipeline's
+                    // final output, so write it straight to the real terminal.
+                    try {
+                        System.out.write(produced);
+                        System.out.flush();
+                    } catch (IOException ignored) {}
+                } else {
+                    carryIn = produced;
+                }
                 i++;
 
             } else {
